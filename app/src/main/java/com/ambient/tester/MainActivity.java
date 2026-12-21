@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
@@ -83,8 +84,12 @@ public class MainActivity extends Activity {
             boolean nameOk = name != null && name.startsWith(NAME_PREFIX);
             boolean serviceOk = false;
             if (result.getScanRecord() != null) {
-                List<UUID> uuids = result.getScanRecord().getServiceUuids();
-                serviceOk = uuids != null && uuids.contains(SERVICE_UUID);
+                List<ParcelUuid> uuids = result.getScanRecord().getServiceUuids();
+                if (uuids != null) {
+                    for (ParcelUuid pu : uuids) {
+                        if (SERVICE_UUID.equals(pu.getUuid())) { serviceOk = true; break; }
+                    }
+                }
             }
             if (!nameOk && !serviceOk) return;
 
