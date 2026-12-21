@@ -17,6 +17,7 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -28,6 +29,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -42,15 +45,28 @@ public class MainActivity extends Activity {
     private static final int REQ_PERM = 100;
     private static final int REQ_ENABLE_BT = 101;
 
-    private static final byte[] PKT_OFF = hex("A2 00 00 00 00 00 00 00 00 00");
-    private static final byte[] PKT_LEFT_TURN = hex("A2 02 01 00 00 00 00 00 00 00");
-    private static final byte[] PKT_RIGHT_TURN = hex("A2 02 02 00 00 00 00 00 00 00");
-    private static final byte[] PKT_STEER_LEFT = hex("A2 00 00 D4 FE 00 00 00 00 00");
-    private static final byte[] PKT_STEER_RIGHT = hex("A2 00 00 2C 01 00 00 00 00 00");
+    private static final int COL_BLUE = Color.rgb(0, 120, 200);
+    private static final int COL_AMBER = Color.rgb(238, 158, 0);
+    private static final int COL_RED = Color.rgb(215, 48, 48);
+    private static final int COL_GREEN = Color.rgb(0, 158, 96);
+    private static final int COL_CYAN = Color.rgb(0, 150, 190);
+    private static final int COL_GRAY = Color.rgb(78, 88, 98);
 
     private TextView tvStatus;
-    private TextView tvAction;
+    private TextView tvHex;
+    private TextView tvBrake;
+    private TextView tvThrottle;
+    private TextView tvSteer;
     private Button btnScan;
+    private Button btnLeftTurn;
+    private Button btnRightTurn;
+    private Button btnHazard;
+    private Button btnSteerLeft;
+    private Button btnSteerRight;
+    private Button btnSteerCenter;
+    private Button btnAllOff;
+    private SeekBar sbBrake;
+    private SeekBar sbThrottle;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private BluetoothAdapter bluetoothAdapter;
@@ -59,12 +75,19 @@ public class MainActivity extends Activity {
     private volatile BluetoothGattCharacteristic writeCharacteristic;
     private volatile boolean connected = false;
     private boolean scanning = false;
-    private volatile byte[] currentPacket = null;
+
+    private boolean leftTurn = false;
+    private boolean rightTurn = false;
+    private boolean hazard = false;
+    private int steer = 0;
+    private int brake = 0;
+    private int throttle = 0;
+    private volatile byte[] currentPacket = buildPacket();
 
     private final Runnable sendLoop = new Runnable() {
         @Override
         public void run() {
-            if (connected && writeCharacteristic != null && currentPacket != null) {
+            if (connected && writeCharacteristic != null) {
                 writePacket(currentPacket);
             }
             handler.postDelayed(this, 200);
@@ -87,7 +110,10 @@ public class MainActivity extends Activity {
                 List<ParcelUuid> uuids = result.getScanRecord().getServiceUuids();
                 if (uuids != null) {
                     for (ParcelUuid pu : uuids) {
-                        if (SERVICE_UUID.equals(pu.getUuid())) { serviceOk = true; break; }
+                        if (SERVICE_UUID.equals(pu.getUuid())) {
+                            serviceOk = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -143,7 +169,7 @@ public class MainActivity extends Activity {
             writeCharacteristic = ch;
             connected = true;
             runOnUiThread(() -> {
-                setStatus("蓝牙已连接，可以点击测试按钮", Color.rgb(0, 150, 70));
+                setStatus("蓝牙已连接，可以点击按钮或拖动滑块测试", Color.rgb(0, 150, 70));
                 btnScan.setText("重新扫描并连接");
                 Toast.makeText(MainActivity.this, "连接成功", Toast.LENGTH_SHORT).show();
             });
@@ -162,89 +188,277 @@ public class MainActivity extends Activity {
             btnScan.setEnabled(false);
         }
 
+        refreshUi();
         handler.post(sendLoop);
     }
 
     private void buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(244, 247, 250));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(18), dp(24), dp(18), dp(18));
-        root.setBackgroundColor(Color.rgb(246, 248, 250));
+        root.setPadding(dp(16), dp(20), dp(16), dp(24));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
         TextView title = new TextView(this);
-        title.setText("实体氛围灯测试");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        title.setText("实体氛围灯动效测试 V3");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.rgb(20, 30, 40));
-        title.setPadding(0, 0, 0, dp(10));
+        title.setTextColor(Color.rgb(18, 28, 38));
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, dp(8));
         root.addView(title);
 
         tvStatus = new TextView(this);
         tvStatus.setText("未连接，点下方按钮扫描 CarDash-Ambient");
-        tvStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        tvStatus.setTextColor(Color.rgb(80, 90, 100));
+        tvStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvStatus.setTextColor(Color.rgb(78, 88, 98));
         tvStatus.setGravity(Gravity.CENTER);
-        tvStatus.setPadding(dp(8), dp(10), dp(8), dp(10));
+        tvStatus.setPadding(dp(8), dp(8), dp(8), dp(10));
         root.addView(tvStatus);
 
-        tvAction = new TextView(this);
-        tvAction.setText("当前输出：无");
-        tvAction.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        tvAction.setTypeface(Typeface.DEFAULT_BOLD);
-        tvAction.setTextColor(Color.rgb(0, 100, 160));
-        tvAction.setGravity(Gravity.CENTER);
-        tvAction.setPadding(dp(8), dp(4), dp(8), dp(12));
-        root.addView(tvAction);
-
-        btnScan = makeButton("扫描并连接 CarDash-Ambient", Color.rgb(0, 120, 200));
+        btnScan = makeFullButton("扫描并连接 CarDash-Ambient", COL_BLUE);
         btnScan.setOnClickListener(v -> ensurePermissionsAndScan());
         root.addView(btnScan);
 
-        addActionButton(root, "左转向（左半黄）", PKT_LEFT_TURN, "左转向", Color.rgb(240, 170, 0));
-        addActionButton(root, "右转向（右半黄）", PKT_RIGHT_TURN, "右转向", Color.rgb(240, 170, 0));
-        addActionButton(root, "方向盘左转（左侧红）", PKT_STEER_LEFT, "方向盘左转 -300", Color.rgb(220, 50, 50));
-        addActionButton(root, "方向盘右转（右侧红）", PKT_STEER_RIGHT, "方向盘右转 +300", Color.rgb(220, 50, 50));
-        addActionButton(root, "全部关闭", PKT_OFF, "关闭", Color.rgb(90, 100, 110));
+        tvHex = new TextView(this);
+        tvHex.setTypeface(Typeface.MONOSPACE);
+        tvHex.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tvHex.setTextColor(Color.rgb(32, 82, 112));
+        tvHex.setGravity(Gravity.CENTER);
+        tvHex.setPadding(dp(6), dp(10), dp(6), dp(8));
+        tvHex.setBackgroundColor(Color.rgb(230, 240, 246));
+        LinearLayout.LayoutParams hexLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hexLp.setMargins(0, dp(8), 0, dp(8));
+        tvHex.setLayoutParams(hexLp);
+        root.addView(tvHex);
+
+        addSectionTitle(root, "转向灯 / 双闪");
+
+        LinearLayout turnRow = makeRow();
+        btnLeftTurn = makeRowButton("左转向：关", COL_AMBER);
+        btnLeftTurn.setOnClickListener(v -> { leftTurn = !leftTurn; refreshUi(); });
+        turnRow.addView(btnLeftTurn);
+
+        btnRightTurn = makeRowButton("右转向：关", COL_AMBER);
+        btnRightTurn.setOnClickListener(v -> { rightTurn = !rightTurn; refreshUi(); });
+        turnRow.addView(btnRightTurn);
+        root.addView(turnRow);
+
+        LinearLayout hazardRow = makeRow();
+        btnHazard = makeRowButton("双闪：关", COL_AMBER);
+        btnHazard.setOnClickListener(v -> { hazard = !hazard; refreshUi(); });
+        hazardRow.addView(btnHazard);
+
+        btnAllOff = makeRowButton("全部关闭", COL_GRAY);
+        btnAllOff.setOnClickListener(v -> {
+            leftTurn = false;
+            rightTurn = false;
+            hazard = false;
+            steer = 0;
+            brake = 0;
+            throttle = 0;
+            sbBrake.setProgress(0);
+            sbThrottle.setProgress(0);
+            refreshUi();
+            if (connected) Toast.makeText(this, "已全部关闭", Toast.LENGTH_SHORT).show();
+        });
+        hazardRow.addView(btnAllOff);
+        root.addView(hazardRow);
+
+        addSectionTitle(root, "方向盘随动");
+
+        tvSteer = new TextView(this);
+        tvSteer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tvSteer.setTextColor(Color.rgb(0, 130, 165));
+        tvSteer.setGravity(Gravity.CENTER);
+        tvSteer.setPadding(0, 0, 0, dp(4));
+        root.addView(tvSteer);
+
+        LinearLayout steerRow = makeRow();
+        btnSteerLeft = makeRowButton("方向盘左打", COL_RED);
+        btnSteerLeft.setOnClickListener(v -> {
+            steer = (steer == -300) ? 0 : -300;
+            refreshUi();
+        });
+        steerRow.addView(btnSteerLeft);
+
+        btnSteerRight = makeRowButton("方向盘右打", COL_RED);
+        btnSteerRight.setOnClickListener(v -> {
+            steer = (steer == 300) ? 0 : 300;
+            refreshUi();
+        });
+        steerRow.addView(btnSteerRight);
+        root.addView(steerRow);
+
+        btnSteerCenter = makeFullButton("方向盘回正", COL_CYAN);
+        btnSteerCenter.setOnClickListener(v -> { steer = 0; refreshUi(); });
+        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        centerLp.setMargins(0, dp(4), 0, dp(4));
+        btnSteerCenter.setLayoutParams(centerLp);
+        root.addView(btnSteerCenter);
+
+        addSectionTitle(root, "刹车力度（0~100%）");
+        tvBrake = new TextView(this);
+        tvBrake.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvBrake.setTypeface(Typeface.DEFAULT_BOLD);
+        tvBrake.setTextColor(Color.rgb(200, 35, 35));
+        tvBrake.setGravity(Gravity.CENTER);
+        root.addView(tvBrake);
+
+        sbBrake = new SeekBar(this);
+        sbBrake.setMax(100);
+        sbBrake.setProgressTintList(ColorStateList.valueOf(COL_RED));
+        sbBrake.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(220, 205, 205)));
+        sbBrake.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        sbBrake.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                brake = progress;
+                tvBrake.setText("刹车：" + brake + "%");
+                updatePacketAndMaybeSend();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        root.addView(sbBrake);
+
+        addSectionTitle(root, "油门力度（0~100%）");
+        tvThrottle = new TextView(this);
+        tvThrottle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tvThrottle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvThrottle.setTextColor(Color.rgb(0, 150, 90));
+        tvThrottle.setGravity(Gravity.CENTER);
+        root.addView(tvThrottle);
+
+        sbThrottle = new SeekBar(this);
+        sbThrottle.setMax(100);
+        sbThrottle.setProgressTintList(ColorStateList.valueOf(COL_GREEN));
+        sbThrottle.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(205, 225, 215)));
+        sbThrottle.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        sbThrottle.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                throttle = progress;
+                tvThrottle.setText("油门：" + throttle + "%");
+                updatePacketAndMaybeSend();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        root.addView(sbThrottle);
 
         TextView hint = new TextView(this);
-        hint.setText("连接成功后点击按钮会每 200ms 持续发送对应协议包，和原 App 输出一致；测试完点“全部关闭”。");
+        hint.setText("连接成功后每 200ms 发送当前组合包；转向、方向盘、刹车、油门可同时叠加测试，测试完点“全部关闭”。");
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        hint.setTextColor(Color.rgb(110, 120, 130));
-        hint.setPadding(dp(6), dp(14), dp(6), 0);
+        hint.setTextColor(Color.rgb(105, 116, 126));
+        hint.setPadding(dp(4), dp(14), dp(4), 0);
         root.addView(hint);
 
-        setContentView(root);
+        setContentView(scroll);
     }
 
-    private Button makeButton(String text, int bgColor) {
+    private void addSectionTitle(LinearLayout root, String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(Color.rgb(35, 48, 60));
+        tv.setPadding(dp(2), dp(14), dp(2), dp(4));
+        root.addView(tv);
+    }
+
+    private LinearLayout makeRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private Button makeFullButton(String text, int bgColor) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(bgColor);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
-        lp.setMargins(0, dp(6), 0, dp(6));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        lp.setMargins(0, dp(4), 0, dp(4));
         b.setLayoutParams(lp);
         return b;
     }
 
-    private void addActionButton(LinearLayout root, String label, final byte[] packet, final String action, int color) {
-        Button b = makeButton(label, color);
-        b.setOnClickListener(v -> selectAction(packet, action));
-        root.addView(b);
+    private Button makeRowButton(String text, int color) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundColor(color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), 1f);
+        lp.setMargins(dp(3), dp(4), dp(3), dp(4));
+        b.setLayoutParams(lp);
+        return b;
     }
 
-    private void selectAction(byte[] packet, String action) {
-        currentPacket = packet;
-        tvAction.setText("当前输出：" + action + "\nHEX: " + toHex(packet));
-        if (!connected) {
-            Toast.makeText(this, "蓝牙还没连接，连接后会自动发送", Toast.LENGTH_SHORT).show();
-        } else {
-            writePacket(packet);
-        }
+    private void styleToggle(Button b, boolean on, int activeColor) {
+        b.setBackgroundColor(on ? activeColor : COL_GRAY);
+        b.setAlpha(on ? 1.0f : 0.82f);
+    }
+
+    private void refreshUi() {
+        btnLeftTurn.setText(leftTurn ? "左转向：开" : "左转向：关");
+        styleToggle(btnLeftTurn, leftTurn, COL_AMBER);
+        btnRightTurn.setText(rightTurn ? "右转向：开" : "右转向：关");
+        styleToggle(btnRightTurn, rightTurn, COL_AMBER);
+        btnHazard.setText(hazard ? "双闪：开" : "双闪：关");
+        styleToggle(btnHazard, hazard, COL_AMBER);
+
+        styleToggle(btnSteerLeft, steer == -300, COL_RED);
+        styleToggle(btnSteerRight, steer == 300, COL_RED);
+        btnSteerLeft.setText(steer == -300 ? "左打中 (-300)" : "方向盘左打");
+        btnSteerRight.setText(steer == 300 ? "右打中 (+300)" : "方向盘右打");
+        if (steer < 0) tvSteer.setText("方向盘：左转 -300");
+        else if (steer > 0) tvSteer.setText("方向盘：右转 +300");
+        else tvSteer.setText("方向盘：回正 0");
+
+        tvBrake.setText("刹车：" + brake + "%");
+        tvThrottle.setText("油门：" + throttle + "%");
+        updatePacketAndMaybeSend();
+    }
+
+    private void updatePacketAndMaybeSend() {
+        currentPacket = buildPacket();
+        if (tvHex != null) tvHex.setText("当前发送包\n" + toHex(currentPacket));
+        if (connected && writeCharacteristic != null) writePacket(currentPacket);
+    }
+
+    private byte[] buildPacket() {
+        byte[] p = new byte[10];
+        p[0] = (byte) 0xA2;
+        int flags = 0;
+        if (hazard) flags |= 0x01;
+        boolean anyTurn = leftTurn || rightTurn || hazard;
+        if (anyTurn) flags |= 0x02;
+        if (brake > 0) flags |= 0x10;
+        if (throttle > 0) flags |= 0x20;
+        p[1] = (byte) flags;
+        int side = 0;
+        if (leftTurn || hazard) side |= 0x01;
+        if (rightTurn || hazard) side |= 0x02;
+        p[2] = (byte) side;
+        p[3] = (byte) (steer & 0xFF);
+        p[4] = (byte) ((steer >> 8) & 0xFF);
+        p[5] = (byte) brake;
+        p[6] = (byte) throttle;
+        return p;
     }
 
     private void ensurePermissionsAndScan() {
@@ -326,7 +540,7 @@ public class MainActivity extends Activity {
     private void writePacket(byte[] data) {
         BluetoothGatt gatt = bluetoothGatt;
         BluetoothGattCharacteristic ch = writeCharacteristic;
-        if (gatt == null || ch == null || !connected) return;
+        if (gatt == null || ch == null || !connected || data == null) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 gatt.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
@@ -377,15 +591,6 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private static byte[] hex(String s) {
-        String[] parts = s.trim().split("\\s+");
-        byte[] out = new byte[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            out[i] = (byte) Integer.parseInt(parts[i], 16);
-        }
-        return out;
     }
 
     private static String toHex(byte[] data) {
